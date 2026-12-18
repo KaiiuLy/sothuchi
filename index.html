@@ -888,7 +888,7 @@ $('fileBtn').onclick=async()=>{try{
 
 /* ---------- Face ID: passkey của iPhone + PRF cho ra một khóa bí mật, khóa đó mở chìa dữ liệu (thay cho mật khẩu) ---------- */
 let bioCan=null;
-async function bioSupported(){if(bioCan!==null)return bioCan;try{bioCan=LOCAL&&window.isSecureContext&&!!window.PublicKeyCredential&&await PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable()}catch(e){bioCan=false}return bioCan}
+async function bioSupported(){if(bioCan!==null)return bioCan;try{bioCan=LOCAL&&(location.protocol==='https:'||location.hostname==='localhost')&&!!window.PublicKeyCredential&&await PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable()}catch(e){bioCan=false}return bioCan}
 const prfKey=b=>crypto.subtle.importKey('raw',b,'AES-GCM',false,['encrypt','decrypt']);
 async function prfGet(id,salt){const a=await navigator.credentials.get({publicKey:{challenge:rnd(32),allowCredentials:[{type:'public-key',id:ub64(id)}],userVerification:'required',timeout:60000,extensions:{prf:{eval:{first:ub64(salt)}}}}});
   const r=a.getClientExtensionResults().prf;if(!r||!r.results||!r.results.first)throw 'noprf';return prfKey(r.results.first)}
