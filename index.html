@@ -78,7 +78,7 @@ section.v{display:grid;gap:12px}
 .cols .lim{position:absolute;left:0;right:0;border-top:2px dashed var(--mut)}
 .axis{display:flex;justify-content:space-between;font-size:12px;color:var(--mut);margin-top:4px}
 .stats{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
-.st4{grid-template-columns:repeat(4,minmax(0,1fr))}
+.st4{grid-template-columns:repeat(4,minmax(0,1fr))}.st3{grid-template-columns:repeat(3,minmax(0,1fr))}
 .stat{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:12px 14px;display:grid;gap:2px;text-align:left}
 .stat .ms{font-size:20px;color:var(--k)}
 .stat .v{font-size:20px;font-weight:800;font-variant-numeric:tabular-nums;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
@@ -262,7 +262,7 @@ button.it:active,.dr:active{background:var(--soft)}
 
     <section class="v" id="v-att" hidden>
       <div class="card today" id="todayCard2"></div>
-      <div class="stats st4" id="attStats"></div>
+      <div class="stats st3" id="attStats"></div>
       <div class="seg" id="attView"><button type="button" data-v="list">Danh sách</button><button type="button" data-v="cal">Lịch</button></div>
       <div class="card flush" id="attList"></div>
       <div class="card" id="attCalBox"><div class="cal" id="cal"></div>
@@ -493,31 +493,37 @@ const hm=s=>{const [h,mi]=String(s||'0:0').split(':').map(Number);return (h||0)+
 const stdH=c=>Math.max(1,hm(c.end)-hm(c.start)-(+c.lunch||0));
 const holSet=c=>new Set(String(c.hol||'').split(/[\s,;]+/).filter(Boolean));
 function dayInfo(c,hs,d){const dow=new Date(+d.slice(0,4),+d.slice(5,7)-1,+d.slice(8)).getDay();return {dow,wd:+c.week[dow]||0,hol:hs.has(d)||hs.has(d.slice(5))}}
-/* giờ tăng ca từ giờ ra: tính từ giờ về, bỏ giờ ăn ca, làm tròn xuống */
-function otFromOut(c,out){const o=hm(out),e=hm(c.end);if(!out||o<=e)return 0;const bf=hm(c.brkFrom),bt=hm(c.brkTo),st=+c.otStep||0.5;
-  const h=o-e-(bt>bf?Math.max(0,Math.min(o,bt)-Math.max(e,bf)):0);return Math.max(0,Math.floor(h/st+1e-9)*st)}
+/* giờ làm thật trong ngày: tính từ giờ vào (đến sớm không cộng), bỏ nghỉ trưa (từ 12:00) và giờ ăn ca */
+function workSpan(c,inT,out){const s0=Math.max(hm(inT||c.start),hm(c.start)),e0=hm(out||c.end);if(e0<=s0)return 0;
+  const ov=(a,b)=>b>a?Math.max(0,Math.min(e0,b)-Math.max(s0,a)):0;
+  return Math.max(0,e0-s0-ov(12,12+(+c.lunch||0))-ov(hm(c.brkFrom),hm(c.brkTo)))}
+/* tăng ca: chỉ phần vượt đủ giờ hành chính (8 giờ, nửa ngày 4 giờ), làm tròn xuống theo bước */
+function otFromOut(c,out,inT,f){if(!out)return 0;const st=+c.otStep||0.5,need=stdH(c)*(f==null?1:f);
+  return Math.max(0,Math.floor((workSpan(c,inT,out)-need)/st+1e-9)*st)}
 /* suất ăn ca: ở lại tới hết giờ ăn ca */
 const gotMeal=(c,out)=>!!out&&hm(c.brkTo)>hm(c.brkFrom)&&hm(out)>=hm(c.brkTo);
 /* một ngày → các cột của bảng công: w ngày công, p ngày phép/lễ, otW 150%, otO/otOX nghỉ tuần, otH/otHX lễ, meal suất ăn ca */
-function dayCalc(c,H,r,wd,h){const o={w:0,p:0,otW:0,otO:0,otOX:0,otH:0,otHX:0,meal:gotMeal(c,r&&r.out)?1:0};
+function dayCalc(c,H,r,wd,h){const o={w:0,p:0,otW:0,otO:0,otOX:0,otH:0,otHX:0,late:0,meal:gotMeal(c,r&&r.out)?1:0};
   const isW=r&&(r.st==='work'||r.st==='half'),base=isW?ST[r.st][1]*H:0,ot=isW?+r.ot||0:0;
   if(h){o.p=wd;o.otH=base;o.otHX=ot}
   else if(!r){}
   else if(!wd){o.otO=base;o.otOX=ot}
-  else{if(r.st==='leave'||r.st==='event')o.p=wd;else o.w=Math.min(ST[r.st]?ST[r.st][1]:0,wd);o.otW=ot}
+  else{if(r.st==='leave'||r.st==='event')o.p=wd;else o.w=Math.min(ST[r.st]?ST[r.st][1]:0,wd);o.otW=ot;
+    /* đi muộn / về sớm: thiếu bao nhiêu so với giờ hành chính thì trừ bấy nhiêu */
+    if(isW&&!r.auto&&(r.in||r.out))o.late=Math.max(0,Math.round((o.w*H-workSpan(c,r.in,r.out))*100)/100)}
   return o}
 function attStats(m){const c=cfg(),hs=holSet(c),n=dim(m),H=stdH(c),t=today(),days={};
-  const s={work:0,paid:0,stdA:0,otW:0,otO:0,otOX:0,otH:0,otHX:0,auto:0,vend:0,off:0,absent:0,hol:0,meals:0};
+  const s={work:0,paid:0,late:0,stdA:0,otW:0,otO:0,otOX:0,otH:0,otHX:0,auto:0,vend:0,off:0,absent:0,hol:0,meals:0};
   for(let i=1;i<=n;i++){const d=m+'-'+pad(i),{wd,hol:h,dow}=dayInfo(c,hs,d);s.stdA+=wd;let r=S.rec.get('a'+d);
     if(!r&&c.auto&&wd&&!h&&d<=t){r={st:wd>=1?'work':'half',ot:0,auto:true};s.auto++}
     const o=dayCalc(c,H,r,wd,h);days[d]={r,wd,hol:h,dow,o};
     if(r&&r.place)s.vend++;if(h)s.hol++;if(r&&wd&&!h&&r.st==='off')s.off++;if(r&&wd&&!h&&r.st==='absent')s.absent++;
-    s.work+=o.w;s.paid+=o.p;s.otW+=o.otW;s.otO+=o.otO;s.otOX+=o.otOX;s.otH+=o.otH;s.otHX+=o.otHX;s.meals+=o.meal}
+    s.work+=o.w;s.paid+=o.p;s.late+=o.late;s.otW+=o.otW;s.otO+=o.otO;s.otOX+=o.otOX;s.otH+=o.otH;s.otHX+=o.otHX;s.meals+=o.meal}
   const std=c.stdMode==='actual'?s.stdA:(+c.std||26);
   return Object.assign(s,{cong:s.work+s.paid,std,ot:s.otW+s.otO+s.otOX+s.otH+s.otHX,days,H})}
 function salCalc(m){const c=cfg(),t=attStats(m),pc=(c.pc||[]).filter(p=>+p.a),adj=S.rec.get('s'+m)||{},sum=a=>a.reduce((s,p)=>s+(+p.a||0),0);
   const ovt=c.base+sum(pc.filter(p=>p.h)),rB=t.std?ovt/t.std/t.H:0,rO=ovt/(+c.otDiv||t.std||26)/t.H;
-  const basic=t.work*t.H*rB,paidOff=t.paid*t.H*rB;
+  const basic=(t.work*t.H-t.late)*rB,paidOff=t.paid*t.H*rB;
   const ots=[['Tăng ca 150%',t.otW,c.otR],['Ngày nghỉ tuần '+Math.round(c.otOff*100)+'%',t.otO,c.otOff],['Ngày nghỉ tuần vượt giờ '+Math.round(c.otOffX*100)+'%',t.otOX,c.otOffX],['Ngày lễ '+Math.round(c.otHol*100)+'%',t.otH,c.otHol],['Ngày lễ vượt giờ '+Math.round(c.otHolX*100)+'%',t.otHX,c.otHolX]]
     .map(([n,h,k])=>({n,h,k,v:Math.round(h*k*rO)}));
   const lumps=pc.filter(p=>!p.h).map(p=>({n:p.n,v:p.cc&&t.absent?0:+p.a,f:p.f,lost:p.cc&&t.absent}));
@@ -658,7 +664,7 @@ function rOv(){const m=S.month,{c,ex,tot,by}=spendStats(m),n=dim(m),isCur=m===cu
   $('ovStats').innerHTML=[
     hasSal?['var(--grn)','payments',money(inc),rec&&rec.amt?'Lương thực lĩnh':'Lương ước tính','sal']:['var(--grn)','payments','Nhập lương','Bấm để nhập lương, phụ cấp','set','secPay'],
     hasSal?['var(--ink)','account_balance_wallet',money(inc-tot),'Còn lại sau chi','sal']:['var(--ink)','trending_up',money(tot/dNow),'Chi trung bình / ngày','exp'],
-    ['var(--blue)','event_available',fh(sc.t.cong)+' / '+sc.t.std,'Công · '+fh(sc.t.ot)+' giờ tăng ca','att'],
+    ['var(--blue)','event_available',fh(sc.t.cong)+' / '+sc.t.std,'Công · '+P(c.otR)+' '+fh(sc.t.otW)+'h · '+P(c.otOff)+' '+fh(sc.t.otO+sc.t.otOX)+'h','att'],
     ['var(--amb)','lunch_dining',ms.n+' suất',ms.unpaid?'Vendor · chưa TT '+short(ms.unpaid):'Suất cơm vendor','meal']
   ].map(([k,ic,v,l,go,a])=>`<button class="stat" data-go="${go}"${a?` data-a="${a}"`:''} style="--k:${k}"><span class="ms">${ic}</span><span class="v">${esc(v)}</span><small>${esc(l)}</small></button>`).join('');
   const cats=CATS.filter(([k])=>by[k]||c.cat[k]).sort((a,b)=>(by[b[0]]||0)-(by[a[0]]||0));
@@ -685,11 +691,15 @@ function rExp(){const m=S.month,{c,tot,by}=spendStats(m),ft=$('fText').value.tri
 /* ---------- chấm công ---------- */
 const QUICK=['17:00','18:00','18:30','19:00','19:30','20:00','21:00'];
 function dayLine(c,r){if(!r)return '';if(r.auto)return c.start+' – '+c.end+' · tự tính';if(r.st==='work'||r.st==='half')return (r.in||c.start)+' – '+(r.out||c.end)+(r.place?' · '+r.place:'');return r.note||''}
+/* nhãn giờ trong ngày: 150% ngày thường, 200%/270% ngày nghỉ tuần, lễ; đi muộn; ăn ca */
+const P=k=>Math.round(k*100)+'%';
+function otTags(c,o){return [o.otW&&`<span class="tag b">${P(c.otR)} ${fh(o.otW)}h</span>`,o.otO&&`<span class="tag b">${P(c.otOff)} ${fh(o.otO)}h</span>`,o.otOX&&`<span class="tag b">${P(c.otOffX)} ${fh(o.otOX)}h</span>`,
+  o.otH&&`<span class="tag b">Lễ ${P(c.otHol)} ${fh(o.otH)}h</span>`,o.otHX&&`<span class="tag b">Lễ ${P(c.otHolX)} ${fh(o.otHX)}h</span>`,o.late&&`<span class="tag r">Trừ ${fh(o.late)}h</span>`,o.meal&&'<span class="tag a">Ăn ca</span>'].filter(Boolean)}
 function rToday(box){const c=cfg(),t=today(),{wd,hol,dow}=dayInfo(c,holSet(c),t),r=S.rec.get('a'+t),H=stdH(c);
   const o=dayCalc(c,H,r||(c.auto&&wd&&!hol?{st:'work',auto:true}:null),wd,hol);
   const isW=r&&(r.st==='work'||r.st==='half');
   const state=r?ST[r.st][0]:hol?'Ngày lễ':!wd?'Ngày nghỉ tuần':c.auto?'Chưa chấm · tính về '+c.end:'Chưa chấm';
-  const tags=[o.otW&&`<span class="tag b">Tăng ca ${fh(o.otW)}h</span>`,(o.otO||o.otH)&&`<span class="tag b">Làm ${fh(o.otO+o.otH+o.otOX+o.otHX)}h</span>`,o.meal&&'<span class="tag a">Ăn ca</span>'].filter(Boolean).join(' ');
+  const tags=otTags(c,o).join(' ');
   $(box).innerHTML=`<div class="row sb"><div><div class="small mut">Hôm nay · ${DOW[dow]}, ${dmy(t)}</div><div class="b" style="font-size:18px">${esc(state)}${isW&&r.out?' · '+esc((r.in||c.start)+' – '+r.out):''}</div></div><div>${tags}</div></div>
     <div class="acts">${QUICK.map(q=>`<button class="chip${isW&&r.out===q?' on':''}" data-qo="${q}">Ra ${q}</button>`).join('')}<button class="chip" data-day="${t}">Khác…</button></div>`}
 let attBusy=false;
@@ -698,7 +708,7 @@ document.addEventListener('click',async e=>{if(!S||!S.loaded)return;
   const x=e.target.closest('[data-x]');if(x){openExp(x.dataset.x);return}
   const q=e.target.closest('[data-qo]');if(q){if(attBusy)return;attBusy=true;const c=cfg(),t=today(),cur=S.rec.get('a'+t),{wd}=dayInfo(c,holSet(c),t);
     const r=Object.assign({k:'att',d:t,st:wd===0.5?'half':'work',in:c.start,out:c.end,ot:0,place:'',note:''},cur||{});
-    if(r.st!=='work'&&r.st!=='half')r.st='work';r.out=q.dataset.qo;r.ot=otFromOut(c,r.out);
+    if(r.st!=='work'&&r.st!=='half')r.st='work';r.out=q.dataset.qo;r.ot=otFromOut(c,r.out,r.in,wd?ST[r.st][1]:1);
     try{await put('a'+t,r);toast('Đã chấm ra '+r.out+(r.ot?' · tăng ca '+fh(r.ot)+' giờ':'')+(gotMeal(c,r.out)?' · +1 suất ăn ca':''))}catch(x2){toast(errTxt(x2),'err')}finally{attBusy=false}return}
   const d=e.target.closest('[data-day]');if(d)openDay(d.dataset.day)});
 function paintV(){document.querySelectorAll('#attView button').forEach(b=>b.classList.toggle('on',b.dataset.v===attV));$('attList').hidden=attV!=='list';$('attCalBox').hidden=attV!=='cal'}
@@ -706,20 +716,20 @@ $('attView').onclick=e=>{const b=e.target.closest('button');if(!b)return;attV=b.
 paintV();
 function rAtt(){const m=S.month,s=attStats(m),c=cfg(),t=today(),n=dim(m);
   $('todayCard2').hidden=m!==curM();if(m===curM())rToday('todayCard2');
-  $('attStats').innerHTML=[['var(--blue)','event_available',fh(s.cong)+'/'+s.std,'Công'],['var(--blue)','more_time',fh(s.ot)+'h','Tăng ca'],['var(--amb)','lunch_dining',s.meals,'Ăn ca'],['var(--red)','event_busy',s.absent,'Không lý do']]
+  $('attStats').innerHTML=[['var(--blue)','event_available',fh(s.cong)+'/'+s.std,'Công'],['var(--blue)','more_time',fh(s.otW)+'h','Tăng ca '+P(c.otR)],['var(--blue)','weekend',fh(s.otO+s.otOX)+'h','Tăng ca '+P(c.otOff)+(s.otOX?' (+'+P(c.otOffX)+')':'')],
+    ['var(--amb)','lunch_dining',s.meals,'Ăn ca'],['var(--red)','schedule',fh(s.late)+'h','Đi muộn, về sớm'],['var(--red)','event_busy',s.absent,'Không lý do']]
     .map(([k,ic,v,l])=>`<div class="stat" style="--k:${k}"><span class="ms">${ic}</span><span class="v">${esc(v)}</span><small>${l}</small></div>`).join('');
   let L='',C=DOWs.slice(1).concat('CN').map(x=>`<div class="h">${x}</div>`).join('')+'<div></div>'.repeat((new Date(+m.slice(0,4),+m.slice(5)-1,1).getDay()+6)%7);
   for(let i=1;i<=n;i++){const d=m+'-'+pad(i),{r,wd,hol,dow,o}=s.days[d];
     const cls=[!wd&&'rest',hol&&'hol',d===t&&'now',d>t&&'fut',r&&r.auto&&'auto',r&&!r.auto&&(r.st==='work'||r.st==='half')&&'work',(hol||r&&(r.st==='leave'||r.st==='event'))&&'paid',r&&r.st==='absent'&&'absent'].filter(Boolean).join(' ');
     const name=r?(r.auto?'Đi làm':ST[r.st][0]):hol?'Ngày lễ':!wd?'Nghỉ tuần':d>t?'':'Chưa chấm';
-    const tags=[o.otW&&`<span class="tag b">+${fh(o.otW)}h</span>`,o.otO&&`<span class="tag b">${Math.round(c.otOff*100)}% ${fh(o.otO)}h</span>`,o.otOX&&`<span class="tag b">${Math.round(c.otOffX*100)}% ${fh(o.otOX)}h</span>`,
-      o.otH&&`<span class="tag b">Lễ ${fh(o.otH)}h</span>`,o.otHX&&`<span class="tag b">Lễ +${fh(o.otHX)}h</span>`,o.meal&&'<span class="tag a">Ăn ca</span>',r&&r.st==='absent'&&'<span class="tag r">Mất CC</span>'].filter(Boolean).join('');
+    const tags=otTags(c,o).concat(r&&r.place&&!r.auto?['<span class="tag a">Cơm vendor</span>']:[],r&&r.st==='absent'?['<span class="tag r">Mất CC</span>']:[]).join('');
     L+=`<button class="dr ${cls}" data-day="${d}"><span class="dd"><b>${i}</b><small>${DOWs[dow]}</small></span><span class="tx"><b>${esc(name)||'&nbsp;'}</b><small>${esc(dayLine(c,r))||'&nbsp;'}</small></span><span class="bd">${tags}</span></button>`;
     const tot=o.otW+o.otO+o.otOX+o.otH+o.otHX;
     C+=`<button class="${cls}" data-day="${d}">${i}${tot?`<small>+${fh(tot)}</small>`:''}</button>`}
   $('attList').innerHTML=L;$('cal').innerHTML=C;
   $('sumHead').textContent='Tổng '+mLbl(m)+' (như bảng công)';
-  $('attSum').innerHTML=[['Giờ CB 100%',fh(s.work*s.H)],['Tăng ca '+Math.round(c.otR*100)+'%',fh(s.otW)],['Nghỉ tuần '+Math.round(c.otOff*100)+'%',fh(s.otO)],['Nghỉ tuần '+Math.round(c.otOffX*100)+'%',fh(s.otOX)],
+  $('attSum').innerHTML=[['Giờ CB 100%',fh(s.work*s.H-s.late)],['Đi muộn, về sớm (giờ)',fh(s.late)],['Tăng ca '+Math.round(c.otR*100)+'%',fh(s.otW)],['Nghỉ tuần '+Math.round(c.otOff*100)+'%',fh(s.otO)],['Nghỉ tuần '+Math.round(c.otOffX*100)+'%',fh(s.otOX)],
     ...(s.otH||s.otHX?[['Lễ '+Math.round(c.otHol*100)+'%',fh(s.otH)],['Lễ '+Math.round(c.otHolX*100)+'%',fh(s.otHX)]]:[]),['Phép, lễ (ngày)',fh(s.paid)],['Ăn ca',s.meals],['Nghỉ không lương',s.off],['Ngày tự tính',s.auto]]
     .map(([a,b])=>`<div><small>${a}</small><b>${b}</b></div>`).join('');
 }
@@ -728,12 +738,15 @@ let dSel=null,dSt='work';
 const STL=[['work','Đi làm'],['half','Nửa ngày'],['leave','Phép'],['event','Hiếu hỉ'],['off','Không lương'],['absent','Không lý do']];
 function paintDSt(){$('dSt').innerHTML=STL.map(([v,l])=>`<button type="button" data-s="${v}" class="${v===dSt?'on':''}">${l}</button>`).join('');$('dTimes').hidden=!(dSt==='work'||dSt==='half')}
 $('dSt').onclick=e=>{const b=e.target.closest('[data-s]');if(b){dSt=b.dataset.s;paintDSt();dHint()}};
-function dHint(){const c=cfg(),o=$('dOut').value,ot=+$('dOt').value||0;$('dHint').textContent=(dSt==='work'||dSt==='half')?('Tăng ca '+fh(ot)+' giờ'+(gotMeal(c,o)?' · +1 suất ăn ca':'')):''}
+function dInfo(){const c=cfg();return Object.assign({c},dayInfo(c,holSet(c),dSel))}
+function dHint(){const {c,wd,hol}=dInfo(),o=$('dOut').value,ot=+$('dOt').value||0,isW=dSt==='work'||dSt==='half';if(!isW){$('dHint').textContent='';return}
+  const f=wd?ST[dSt][1]:0,short=wd&&!hol?Math.max(0,Math.round((Math.min(f,wd)*stdH(c)-workSpan(c,$('dIn').value,o))*100)/100):0,k=hol?c.otHol:!wd?c.otOff:c.otR;
+  $('dHint').textContent=[!wd||hol?'Làm '+fh(workSpan(c,$('dIn').value,o))+' giờ':'',ot?'Tăng ca '+P(k)+': '+fh(ot)+' giờ':'Không tăng ca',short?'Trừ '+fh(short)+' giờ đi muộn, về sớm':'',gotMeal(c,o)?'+1 suất ăn ca':'',$('dPlace').value.trim()?'+1 suất cơm vendor':''].filter(Boolean).join(' · ')}
 function paintQuick(){const o=$('dOut').value;$('dQuick').innerHTML=QUICK.map(q=>`<button type="button" class="chip${o===q?' on':''}" data-q="${q}">Ra ${q}</button>`).join('')}
-function setOut(v){$('dOut').value=v;$('dOt').value=otFromOut(cfg(),v);paintQuick();dHint()}
+function setOut(v){const {c,wd}=dInfo();$('dOut').value=v;$('dOt').value=otFromOut(c,v,$('dIn').value,wd?ST[dSt]?ST[dSt][1]:1:1);paintQuick();dHint()}
 $('dQuick').onclick=e=>{const b=e.target.closest('[data-q]');if(b)setOut(b.dataset.q)};
 $('dOut').addEventListener('change',()=>setOut($('dOut').value));
-$('dOt').addEventListener('input',dHint);
+$('dOt').addEventListener('input',dHint);$('dIn').addEventListener('change',()=>setOut($('dOut').value));$('dPlace').addEventListener('input',dHint);
 function openDay(d){const c=cfg(),r=S.rec.get('a'+d),{dow,wd,hol}=dayInfo(c,holSet(c),d);dSel=d;
   dSt=r?r.st:(wd===0.5?'half':'work');
   $('dTitle').textContent=DOW[dow]+', '+dmy(d);
@@ -742,7 +755,13 @@ function openDay(d){const c=cfg(),r=S.rec.get('a'+d),{dow,wd,hol}=dayInfo(c,holS
   $('dReset').hidden=!r;disarm($('dReset'));paintDSt();paintQuick();dHint();openSheet('sDay')}
 $('sDay').addEventListener('submit',async e=>{e.preventDefault();const d=dSel,c=cfg(),isW=dSt==='work'||dSt==='half';
   const r={k:'att',d,st:dSt,in:isW?$('dIn').value:'',out:isW?$('dOut').value:'',ot:isW?Math.max(0,+$('dOt').value||0):0,place:$('dPlace').value.trim(),note:$('dNote').value.trim()};
-  closeSheet();try{await put('a'+d,r);toast('Đã lưu '+dmy(d)+(r.ot?' · tăng ca '+fh(r.ot)+' giờ':'')+(isW&&gotMeal(c,r.out)?' · +1 suất ăn ca':''))}catch(x){toast(errTxt(x),'err')}});
+  /* đi vendor: tự thêm 1 suất cơm trưa (một bản ghi riêng cho ngày đó, sửa hoặc xóa được ở mục Suất cơm) */
+  const mid='mv'+d,mo=S.rec.get(mid),vend=isW&&r.place;
+  closeSheet();try{await put('a'+d,r);
+    if(vend)await put(mid,{k:'meal',d,vendor:r.place,n:mo?mo.n:1,price:mo?mo.price:(+c.meal||DEF.meal),paid:mo?!!mo.paid:false,note:mo&&mo.note||'Cơm trưa vendor (tự thêm từ chấm công)',auto:true});
+    else if(mo&&mo.auto)await del(mid);
+    const late=dayCalc(c,stdH(c),r,dayInfo(c,holSet(c),d).wd,false).late;
+    toast('Đã lưu '+dmy(d)+(r.ot?' · tăng ca '+fh(r.ot)+' giờ':'')+(late&&dayInfo(c,holSet(c),d).wd?' · trừ '+fh(late)+' giờ':'')+(isW&&gotMeal(c,r.out)?' · +1 suất ăn ca':'')+(vend&&!mo?' · +1 suất cơm vendor':''))}catch(x){toast(errTxt(x),'err')}});
 $('dReset').onclick=()=>arm($('dReset'),async()=>{const d=dSel;closeSheet();try{await del('a'+d);toast('Đã xóa chấm công '+dmy(d))}catch(x){toast(errTxt(x),'err')}});
 
 /* ---------- suất cơm ---------- */
@@ -778,7 +797,7 @@ function rSal(){const m=S.month,k=salCalc(m),c=k.c,rec=S.rec.get('s'+m),t=k.t;
     R('Lương tính giờ (CB + PC tính giờ)',money(k.ovt))+
     R('Đơn giá giờ cơ bản (÷ '+t.std+' ngày ÷ '+t.H+' giờ)',money(k.rB))+
     R('Đơn giá giờ tăng ca (÷ '+(c.otDiv||t.std)+' ngày ÷ '+t.H+' giờ)',money(k.rO))+
-    R('Giờ cơ bản 100%: '+fh(t.work*t.H)+' giờ',money(k.basic))+
+    R('Giờ cơ bản 100%: '+fh(t.work*t.H-t.late)+' giờ'+(t.late?' (đã trừ '+fh(t.late)+' giờ đi muộn, về sớm)':''),money(k.basic))+
     (t.paid?R('Phép, hiếu hỉ, lễ: '+fh(t.paid)+' ngày',money(k.paidOff)):'')+
     k.ots.filter(o=>o.h).map(o=>R(o.n+': '+fh(o.h)+' giờ',money(o.v))).join('')+
     (t.meals?R('Tiền ăn ca: '+t.meals+' × '+money(c.mealPay),money(k.meal)):'')+
